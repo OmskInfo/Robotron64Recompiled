@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Robotron64Recompiled <noreply@localhost>
+Date: Thu, 3 Dec 2026 22:04:52 +0000
+Subject: [PATCH 1/2] macOS: drop constexpr from the default input descriptions
+
+Xcode 13's libc++ (the newest on macOS 11 Big Sur) has no constexpr std::string.
+The function only initialises a static at startup.
+---
+ recompinput/src/input_types.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/recompinput/src/input_types.cpp b/recompinput/src/input_types.cpp
+index c6786e6..860d78d 100644
+--- a/recompinput/src/input_types.cpp
++++ b/recompinput/src/input_types.cpp
+@@ -12,7 +12,9 @@ static std::array<std::string, num_game_inputs> game_input_names = {
+ };
+ #undef DEFINE_INPUT
+ 
+-constexpr std::array<std::string, num_game_inputs> get_default_game_input_descriptions() {
++// Not constexpr: Xcode 13's libc++ (Big Sur) has no constexpr std::string, and this only ever
++// initialises a static at startup.
++static std::array<std::string, num_game_inputs> get_default_game_input_descriptions() {
+ #define DEFINE_INPUT(name, value, readable) "",
+     std::array<std::string, num_game_inputs> descriptions = {
+         DEFINE_ALL_INPUTS()

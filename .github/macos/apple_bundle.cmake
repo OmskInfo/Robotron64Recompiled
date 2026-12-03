@@ -75,6 +75,7 @@ add_custom_command(TARGET Robotron64Recompiled POST_BUILD
 
     # Copy controller database
     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/recompcontrollerdb.txt $<TARGET_BUNDLE_DIR:Robotron64Recompiled>/Contents/Resources/
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/tools/macos/gamecontrollerdb/gamecontrollerdb.txt $<TARGET_BUNDLE_DIR:Robotron64Recompiled>/Contents/Resources/
 
     # Set RPATH
     COMMAND install_name_tool -add_rpath "@executable_path/../Frameworks/" $<TARGET_BUNDLE_DIR:Robotron64Recompiled>/Contents/MacOS/Robotron64Recompiled

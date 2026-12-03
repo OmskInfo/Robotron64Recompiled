@@ -59,12 +59,12 @@ rt64.log
 node_modules/
 
 # Recompiler Linux binary
-N64Recomp
-RSPRecomp
+/N64Recomp
+/RSPRecomp
 .DS_Store
 
 # Controller mappings file
-gamecontrollerdb.txt
+/gamecontrollerdb.txt
 
 # --- Robotron 64 Recompiled additions: no copyrighted or ROM-derived material ---
 # ROMs in any byte order
@@ -101,3 +101,7 @@ dist/
 
 # Local working notes for the assistant
 CLAUDE.md
+
+# macOS build output and local downloads (SDL2.framework), docs/BUILD_MACOS.md
+build-macos/
+.local/

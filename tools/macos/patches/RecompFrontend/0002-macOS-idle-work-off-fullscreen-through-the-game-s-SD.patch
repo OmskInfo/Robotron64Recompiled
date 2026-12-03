@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Robotron64Recompiled <noreply@localhost>
+Date: Thu, 3 Dec 2026 22:04:52 +0000
+Subject: [PATCH 2/2] macOS: idle work off, fullscreen through the game's SDL
+ window
+
+RT64's idle-work dispatch crashed the Intel Mac GPU driver (Beetle Adventure
+Racing / Tetrisphere ports); ROBOTRON_RT64_IDLE_WORK=1 turns it back on.
+RT64's macOS setFullScreen only toggles, so fullscreen requests go to
+robotron_mac_request_fullscreen(), which the game defines in main.cpp.
+---
+ recompui/src/renderer/rt64_render_context.cpp | 22 +++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/recompui/src/renderer/rt64_render_context.cpp b/recompui/src/renderer/rt64_render_context.cpp
+index a7954c7..cb09b9c 100644
+--- a/recompui/src/renderer/rt64_render_context.cpp
++++ b/recompui/src/renderer/rt64_render_context.cpp
+@@ -1,5 +1,6 @@
+ #include <memory>
+ #include <cstring>
++#include <cstdlib>
+ #include <variant>
+ #include <algorithm>
+ 
+@@ -15,6 +16,12 @@
+ #include "recompui/config.h"
+ #include "concurrentqueue.h"
+ 
++#ifdef __APPLE__
++// Defined by the game (Robotron64Recompiled src/main/main.cpp): applies fullscreen through SDL on the
++// main thread, because RT64's macOS setFullScreen only toggles and loses track of the window's state.
++void robotron_mac_request_fullscreen(bool fullscreen);
++#endif
++
+ using namespace recompui;
+ 
+ static RT64::UserConfiguration::Antialiasing device_max_msaa = RT64::UserConfiguration::Antialiasing::None;
+@@ -277,6 +284,13 @@ renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
+     auto& cur_config = ultramodern::renderer::get_graphics_config();
+     set_application_user_config(app.get(), cur_config);
+     app->userConfig.developerMode = debug;
++#ifdef __APPLE__
++    // Robotron64Recompiled macOS change, carried over from the Beetle Adventure Racing port. RT64's
++    // "idle work" submits a dummy compute dispatch about every millisecond from its own thread to
++    // stop some PC GPUs from downclocking. On an Intel Mac (Iris Plus, macOS 11) the driver crashed
++    // inside that dispatch while another RT64 thread created a command buffer. ROBOTRON_RT64_IDLE_WORK=1 turns it back on for comparison.
++    app->userConfig.idleWorkActive = std::getenv("ROBOTRON_RT64_IDLE_WORK") != nullptr;
++#endif
+     // Force gbi depth branches to prevent LODs from kicking in.
+     app->enhancementConfig.f3dex.forceBranch = true;
+     // Scale LODs based on the output resolution.
+@@ -314,7 +328,11 @@ renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
+     }
+ 
+     // Set the application's fullscreen state.
++#ifdef __APPLE__
++    robotron_mac_request_fullscreen(cur_config.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
++#else
+     app->setFullScreen(cur_config.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
++#endif
+ 
+     // Check if the selected device actually supports MSAA sample positions and MSAA for for the formats that will be used
+     // and downgrade the configuration accordingly.
+@@ -372,7 +390,11 @@ bool renderer::RT64Context::update_config(const ultramodern::renderer::GraphicsC
+     }
+ 
+     if (new_config.wm_option != old_config.wm_option) {
++#ifdef __APPLE__
++        robotron_mac_request_fullscreen(new_config.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
++#else
+         app->setFullScreen(new_config.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
++#endif
+     }
+ 
+     set_application_user_config(app.get(), new_config);
