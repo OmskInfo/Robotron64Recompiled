@@ -51,6 +51,11 @@ This builds a native x86-64 binary in the Docker build image and packs it with `
 On a Linux machine, run `tools/build_linux.sh` directly. You need clang, cmake, ninja, and the SDL2, Freetype and GTK3 development
 packages (see `tools/docker/Dockerfile`).
 
+## macOS (experimental)
+Intel Macs on Big Sur 11 with Xcode 13 are the target. The recompile steps run in Docker through `tools/docker_run.sh`, the
+shell counterpart of `build_elf.ps1`, and the game builds natively with `tools/build_macos.sh`. Step-by-step instructions and the
+list of macOS-only changes are in [BUILD_MACOS.md](BUILD_MACOS.md); [ADR 011](decisions/011-macos-port.md) has the reasoning.
+
 ## Android (experimental)
 This needs the recompile step and a native build first, because `RecompiledPatches/` must exist. The first build downloads several GB
 (Android SDK and NDK). It runs in Docker:

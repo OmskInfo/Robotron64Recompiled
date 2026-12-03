@@ -1,0 +1,131 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Robotron64Recompiled <noreply@localhost>
+Date: Thu, 3 Dec 2026 22:04:58 +0000
+Subject: [PATCH] macOS: string_view and toml path fixes for Xcode 13's libc++
+
+That libc++ (macOS 11 Big Sur) lacks the C++20 iterator-pair string_view
+constructor and char8_t support, so toml++ has no u8string parse_file
+overload. Use the (pointer, size) constructor everywhere, and on Apple pass
+the path's native string, which is already UTF-8.
+---
+ RSPRecomp/src/rsp_recomp.cpp | 11 ++++++++++-
+ src/config.cpp               | 13 +++++++++++--
+ src/mod_symbols.cpp          | 10 +++++-----
+ 3 files changed, 26 insertions(+), 8 deletions(-)
+
+diff --git a/RSPRecomp/src/rsp_recomp.cpp b/RSPRecomp/src/rsp_recomp.cpp
+index 518477d..2b88538 100644
+--- a/RSPRecomp/src/rsp_recomp.cpp
++++ b/RSPRecomp/src/rsp_recomp.cpp
+@@ -12,6 +12,15 @@
+ #include "fmt/ostream.h"
+ #include <toml++/toml.hpp>
+ 
++// macOS 11 / Xcode 13: that libc++ lacks char8_t support, so toml++ offers no u8string_view
++// overload of parse_file. On macOS a path's native string is already UTF-8, so pass that instead.
++// Other platforms keep the original u8string() call.
++#if defined(__APPLE__)
++#define RECOMP_TOML_PATH(p) (p).string()
++#else
++#define RECOMP_TOML_PATH(p) (p).u8string()
++#endif
++
+ using InstrId = rabbitizer::InstrId::UniqueId;
+ using Cop0Reg = rabbitizer::Registers::Rsp::Cop0;
+ constexpr size_t instr_size = sizeof(uint32_t);
+@@ -677,7 +686,7 @@ bool read_config(const std::filesystem::path& config_path, RSPRecompilerConfig&
+     RSPRecompilerConfig ret{};
+ 
+     try {
+-        const toml::table config_data = toml::parse_file(config_path.u8string());
++        const toml::table config_data = toml::parse_file(RECOMP_TOML_PATH(config_path));
+         std::filesystem::path basedir = std::filesystem::path{ config_path }.parent_path();
+ 
+         std::optional<uint32_t> text_offset = config_data["text_offset"].value<uint32_t>();
+diff --git a/src/config.cpp b/src/config.cpp
+index 1066aff..64ce794 100644
+--- a/src/config.cpp
++++ b/src/config.cpp
+@@ -5,6 +5,15 @@
+ #include "config.h"
+ #include "recompiler/context.h"
+ 
++// macOS 11 / Xcode 13: that libc++ lacks char8_t support, so toml++ offers no u8string_view
++// overload of parse_file. On macOS a path's native string is already UTF-8, so pass that instead.
++// Other platforms keep the original u8string() call.
++#if defined(__APPLE__)
++#define RECOMP_TOML_PATH(p) (p).string()
++#else
++#define RECOMP_TOML_PATH(p) (p).u8string()
++#endif
++
+ std::filesystem::path concat_if_not_empty(const std::filesystem::path& parent, const std::filesystem::path& child) {
+     if (!child.empty()) {
+         return parent / child;
+@@ -549,7 +558,7 @@ bool N64Recomp::Context::from_symbol_file(const std::filesystem::path& symbol_fi
+     N64Recomp::Context ret{};
+ 
+     try {
+-        const toml::table config_data = toml::parse_file(symbol_file_path.u8string());
++        const toml::table config_data = toml::parse_file(RECOMP_TOML_PATH(symbol_file_path));
+         const toml::node_view config_sections_value = config_data["section"];
+ 
+         if (!config_sections_value.is_array()) {
+@@ -730,7 +739,7 @@ bool N64Recomp::Context::import_reference_context(const N64Recomp::Context& refe
+ // Reads a data symbol file and adds its contents into this context's reference data symbols.
+ bool N64Recomp::Context::read_data_reference_syms(const std::filesystem::path& data_syms_file_path) {
+     try {
+-        const toml::table data_syms_file_data = toml::parse_file(data_syms_file_path.u8string());
++        const toml::table data_syms_file_data = toml::parse_file(RECOMP_TOML_PATH(data_syms_file_path));
+         const toml::node_view data_sections_value = data_syms_file_data["section"];
+ 
+         if (!data_sections_value.is_array()) {
+diff --git a/src/mod_symbols.cpp b/src/mod_symbols.cpp
+index 7318a07..61dce20 100644
+--- a/src/mod_symbols.cpp
++++ b/src/mod_symbols.cpp
+@@ -298,7 +298,7 @@ bool parse_v1(std::span<const char> data, const std::unordered_map<uint32_t, uin
+             return false;
+         }
+ 
+-        std::string_view mod_id{ string_data + mod_id_start, string_data + mod_id_start + mod_id_size };
++        std::string_view mod_id{ string_data + mod_id_start, mod_id_size };
+         mod_context.add_dependency(std::string{mod_id});
+     }
+ 
+@@ -326,7 +326,7 @@ bool parse_v1(std::span<const char> data, const std::unordered_map<uint32_t, uin
+             return false;
+         }
+ 
+-        std::string_view import_name{ string_data + name_start, string_data + name_start + name_size };
++        std::string_view import_name{ string_data + name_start, name_size };
+ 
+         mod_context.add_import_symbol(std::string{import_name}, dependency_index);
+     }
+@@ -349,7 +349,7 @@ bool parse_v1(std::span<const char> data, const std::unordered_map<uint32_t, uin
+             return false;
+         }
+ 
+-        std::string_view dependency_event_name{ string_data + name_start, string_data + name_start + name_size };
++        std::string_view dependency_event_name{ string_data + name_start, name_size };
+ 
+         size_t dummy_dependency_event_index;
+         mod_context.add_dependency_event(std::string{dependency_event_name}, dependency_index, dummy_dependency_event_index);
+@@ -394,7 +394,7 @@ bool parse_v1(std::span<const char> data, const std::unordered_map<uint32_t, uin
+             return false;
+         }
+ 
+-        std::string_view export_name_view{ string_data + name_start, string_data + name_start + name_size };
++        std::string_view export_name_view{ string_data + name_start, name_size };
+         std::string export_name{export_name_view};
+ 
+         if (!mod_context.functions[func_index].name.empty()) {
+@@ -456,7 +456,7 @@ bool parse_v1(std::span<const char> data, const std::unordered_map<uint32_t, uin
+             return false;
+         }
+ 
+-        std::string_view import_name{ string_data + name_start, string_data + name_start + name_size };
++        std::string_view import_name{ string_data + name_start, name_size };
+ 
+         mod_context.add_event_symbol(std::string{import_name});
+     }

@@ -28,8 +28,18 @@ if (WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     add_compile_definitions(__PRFCHWINTRIN_H)
 endif()
 
+# Where the submodules are read from. Normally lib/ itself. tools/build_macos.sh points this at a
+# patched copy (tools/macos/patches/), the way tools/build_android.sh does for Android, so the
+# submodule checkouts stay clean.
+set(ROBOTRON_LIB_DIR "${CMAKE_SOURCE_DIR}/lib" CACHE PATH "Folder holding rt64, N64ModernRuntime, RecompFrontend and SlotMap")
+
 if (APPLE)
     enable_language(OBJC OBJCXX)
+    # Xcode 13's libc++ (the newest Xcode on macOS 11 Big Sur) does not include standard headers
+    # transitively the way newer releases do, and the pinned libraries rely on that. Pre-include them
+    # in every C++ and Objective-C++ source (docs/BUILD_MACOS.md). Must precede every add_subdirectory.
+    add_compile_options(
+        "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:-include${CMAKE_SOURCE_DIR}/include/macos/macos_libcxx_prelude.h>")
 endif()
 
 # Avoid warning about DOWNLOAD_EXTRACT_TIMESTAMP in CMake 3.24:
@@ -41,28 +51,17 @@ set (CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 set (CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
 if (WIN32)
-    set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/lib/")
+    set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${ROBOTRON_LIB_DIR}/")
 endif()
 
 set(RT64_STATIC TRUE)
 set(RT64_SDL_WINDOW_VULKAN TRUE)
 add_compile_definitions(HLSL_CPU)
 
-# Android test build (ADR 007, tools/build_android.sh).
-if (ANDROID)
+# macOS and Android have no system FreeType, which RmlUi (RecompFrontend's UI) needs. Build a pinned
+# static one with no optional dependencies.
+if (ANDROID OR APPLE)
     include(FetchContent)
-
-    # Build-time tools have to run on the build machine, so file_to_c comes prebuilt from the host.
-    if (NOT ROBOTRON_FILE_TO_C)
-        message(FATAL_ERROR "The Android build needs -DROBOTRON_FILE_TO_C, a file_to_c built for the host.")
-    endif()
-    set(FILE_TO_C "${ROBOTRON_FILE_TO_C}")
-    set(FILE_TO_C_DEP "${ROBOTRON_FILE_TO_C}")
-
-    # 16 KB page compatibility for every shared library, including SDL2.
-    string(APPEND CMAKE_SHARED_LINKER_FLAGS " -Wl,-z,max-page-size=16384")
-
-    # Android has no system FreeType; RmlUi needs it.
     FetchContent_Declare(
         freetype
         GIT_REPOSITORY https://github.com/freetype/freetype.git
@@ -78,10 +77,28 @@ if (ANDROID)
     if (NOT TARGET Freetype::Freetype)
         add_library(Freetype::Freetype ALIAS freetype)
     endif()
+endif()
+
+# Android test build (ADR 007, tools/build_android.sh).
+if (ANDROID)
+
+    # Build-time tools have to run on the build machine, so file_to_c comes prebuilt from the host.
+    if (NOT ROBOTRON_FILE_TO_C)
+        message(FATAL_ERROR "The Android build needs -DROBOTRON_FILE_TO_C, a file_to_c built for the host.")
+    endif()
+    set(FILE_TO_C "${ROBOTRON_FILE_TO_C}")
+    set(FILE_TO_C_DEP "${ROBOTRON_FILE_TO_C}")
+
+    # 16 KB page compatibility for every shared library, including SDL2.
+    string(APPEND CMAKE_SHARED_LINKER_FLAGS " -Wl,-z,max-page-size=16384")
 
 endif()
 
-add_subdirectory(${CMAKE_SOURCE_DIR}/lib/rt64 ${CMAKE_BINARY_DIR}/rt64)
+add_subdirectory(${ROBOTRON_LIB_DIR}/rt64 ${CMAKE_BINARY_DIR}/rt64)
+if (APPLE)
+    # Metal fixes for macOS 11 and Intel GPU drivers, applied to build-tree copies of two RT64 sources.
+    include(${CMAKE_SOURCE_DIR}/cmake/macos-rt64-patches.cmake)
+endif()
 
 # After rt64: there the Android window handle is an ANativeWindow, not an SDL_Window.
 if (ANDROID)
@@ -90,7 +107,7 @@ endif()
 
 set(BUILD_SHARED_LIBS OFF)
 
-add_subdirectory(${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime)
+add_subdirectory(${ROBOTRON_LIB_DIR}/N64ModernRuntime)
 
 target_include_directories(rt64 PRIVATE ${CMAKE_BINARY_DIR}/rt64/src)
 
@@ -106,9 +123,9 @@ target_compile_options(RecompiledFuncs PRIVATE
 
 target_include_directories(RecompiledFuncs PRIVATE
     ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/ultramodern/include
-    ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/librecomp/include
-    ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/N64Recomp/include
+    ${ROBOTRON_LIB_DIR}/N64ModernRuntime/ultramodern/include
+    ${ROBOTRON_LIB_DIR}/N64ModernRuntime/librecomp/include
+    ${ROBOTRON_LIB_DIR}/N64ModernRuntime/N64Recomp/include
 )
 
 file(GLOB FUNC_C_SOURCES ${CMAKE_SOURCE_DIR}/RecompiledFuncs/*.c)
@@ -128,9 +145,9 @@ target_compile_options(PatchesLib PRIVATE
 
 target_include_directories(PatchesLib PRIVATE
     ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/ultramodern/include
-    ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/librecomp/include
-    ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/N64Recomp/include
+    ${ROBOTRON_LIB_DIR}/N64ModernRuntime/ultramodern/include
+    ${ROBOTRON_LIB_DIR}/N64ModernRuntime/librecomp/include
+    ${ROBOTRON_LIB_DIR}/N64ModernRuntime/N64Recomp/include
 )
 
 target_sources(PatchesLib PRIVATE
@@ -247,19 +264,19 @@ set (SOURCES
 
 target_include_directories(Robotron64Recompiled PRIVATE
     ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/N64Recomp/include
-    ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/thirdparty/sse2neon
-    ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib
-    ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/hlslpp/include
-    ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/dxc/inc
-    ${CMAKE_SOURCE_DIR}/lib/rt64/src
-    ${CMAKE_SOURCE_DIR}/lib/rt64/src/rhi
-    ${CMAKE_SOURCE_DIR}/lib/rt64/src/render
-    ${CMAKE_SOURCE_DIR}/lib/RecompFrontend/recompinput/include
-    ${CMAKE_SOURCE_DIR}/lib/RecompFrontend/recompui/include
-    ${CMAKE_SOURCE_DIR}/lib/RecompFrontend/recompui/src
-    ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/nativefiledialog-extended/src/include
-    ${CMAKE_SOURCE_DIR}/lib/SlotMap
+    ${ROBOTRON_LIB_DIR}/N64ModernRuntime/N64Recomp/include
+    ${ROBOTRON_LIB_DIR}/N64ModernRuntime/thirdparty/sse2neon
+    ${ROBOTRON_LIB_DIR}/rt64/src/contrib
+    ${ROBOTRON_LIB_DIR}/rt64/src/contrib/hlslpp/include
+    ${ROBOTRON_LIB_DIR}/rt64/src/contrib/dxc/inc
+    ${ROBOTRON_LIB_DIR}/rt64/src
+    ${ROBOTRON_LIB_DIR}/rt64/src/rhi
+    ${ROBOTRON_LIB_DIR}/rt64/src/render
+    ${ROBOTRON_LIB_DIR}/RecompFrontend/recompinput/include
+    ${ROBOTRON_LIB_DIR}/RecompFrontend/recompui/include
+    ${ROBOTRON_LIB_DIR}/RecompFrontend/recompui/src
+    ${ROBOTRON_LIB_DIR}/rt64/src/contrib/nativefiledialog-extended/src/include
+    ${ROBOTRON_LIB_DIR}/SlotMap
     ${CMAKE_CURRENT_BINARY_DIR}
 )
 
@@ -291,10 +308,14 @@ if (MSVC)
     target_link_options(Robotron64Recompiled PRIVATE /OPT:NOICF)
 elseif (APPLE)
     # Use a wrapper around ld64 that respects segprot's `max_prot` value in order
-    # to make our executable memory writable (required for mod function patching)
-    target_link_options(Robotron64Recompiled PRIVATE
-        "-fuse-ld=${CMAKE_SOURCE_DIR}/.github/macos/ld64"
-    )
+    # to make our executable memory writable (required for mod function patching).
+    # The wrapper is a Python script that needs the macholib module (docs/BUILD_MACOS.md).
+    option(ROBOTRON_MACOS_LD64_WRAPPER "Link through .github/macos/ld64 (needed for mods that patch functions)" ON)
+    if (ROBOTRON_MACOS_LD64_WRAPPER)
+        target_link_options(Robotron64Recompiled PRIVATE
+            "-fuse-ld=${CMAKE_SOURCE_DIR}/.github/macos/ld64"
+        )
+    endif()
 endif()
 
 if (WIN32)
@@ -323,8 +344,8 @@ if (WIN32)
     add_custom_command(TARGET Robotron64Recompiled POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${sdl2_SOURCE_DIR}/lib/x64/SDL2.dll"
-            "${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/x64/dxil.dll"
-            "${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/x64/dxcompiler.dll"
+            "${ROBOTRON_LIB_DIR}/rt64/src/contrib/dxc/bin/x64/dxil.dll"
+            "${ROBOTRON_LIB_DIR}/rt64/src/contrib/dxc/bin/x64/dxcompiler.dll"
             $<TARGET_FILE_DIR:Robotron64Recompiled>)
 
     # The UI resolves assets/ and the controller database against the working directory, so put
@@ -361,6 +382,8 @@ if (WIN32)
 endif()
 
 if (APPLE)
+    # SDL2_DIR points at SDL2.framework/Resources/CMake (the official release .dmg), see
+    # docs/BUILD_MACOS.md. A Homebrew or MacPorts SDL2 also works.
     find_package(SDL2 REQUIRED)
     target_include_directories(Robotron64Recompiled PRIVATE ${SDL2_INCLUDE_DIRS})
 
@@ -368,9 +391,44 @@ if (APPLE)
     set(THREADS_PREFER_PTHREAD_FLAG TRUE)
     find_package(Threads REQUIRED)
 
-    target_link_libraries(Robotron64Recompiled PRIVATE ${CMAKE_DL_LIBS} Threads::Threads SDL2::SDL2)
+    target_link_libraries(Robotron64Recompiled PRIVATE ${CMAKE_DL_LIBS} Threads::Threads SDL2::SDL2
+        "-framework CoreFoundation" "-framework AppKit" "-framework QuartzCore" "-framework Metal")
 
-    include(${CMAKE_SOURCE_DIR}/.github/macos/apple_bundle.cmake)
+    # The template's .app bundle (fixup_bundle, codesign) has not been tried on macOS 11 yet. The
+    # default is a plain executable that runs from the build folder, as in the Beetle Adventure
+    # Racing macOS port.
+    option(ROBOTRON_MACOS_BUNDLE "Build Robotron64Recompiled.app with .github/macos/apple_bundle.cmake" OFF)
+    if (ROBOTRON_MACOS_BUNDLE)
+        include(${CMAKE_SOURCE_DIR}/.github/macos/apple_bundle.cmake)
+    else()
+        # recompui looks for assets/ and the controller database in [NSBundle mainBundle]
+        # resourcePath, which for a plain executable is the executable's own folder.
+        add_custom_command(TARGET Robotron64Recompiled POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:Robotron64Recompiled>/assets"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_SOURCE_DIR}/recompcontrollerdb.txt" "$<TARGET_FILE_DIR:Robotron64Recompiled>"
+            VERBATIM)
+
+        # Copy SDL2.framework beside the executable (lib/) so the build folder runs on its own.
+        set_target_properties(Robotron64Recompiled PROPERTIES
+            BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@executable_path/lib")
+        set(ROBOTRON_SDL2_FRAMEWORK "" CACHE PATH "SDL2.framework to copy beside the macOS executable")
+        if (NOT ROBOTRON_SDL2_FRAMEWORK AND SDL2_DIR)
+            get_filename_component(ROBOTRON_SDL2_FRAMEWORK "${SDL2_DIR}/../.." ABSOLUTE)
+        endif()
+        if (EXISTS "${ROBOTRON_SDL2_FRAMEWORK}/Versions/A/SDL2")
+            add_custom_command(TARGET Robotron64Recompiled POST_BUILD
+                COMMAND /bin/mkdir -p "$<TARGET_FILE_DIR:Robotron64Recompiled>/lib"
+                COMMAND /usr/bin/rsync -a --delete "${ROBOTRON_SDL2_FRAMEWORK}/"
+                    "$<TARGET_FILE_DIR:Robotron64Recompiled>/lib/SDL2.framework/"
+                VERBATIM)
+        else()
+            # A Homebrew or MacPorts SDL2 has an absolute install name, so the executable runs, but
+            # only while that installation stays in place.
+            message(WARNING "SDL2.framework not found; using the SDL2 found at ${SDL2_DIR}.")
+        endif()
+    endif()
 endif()
 
 if (CMAKE_SYSTEM_NAME MATCHES "Linux")
@@ -421,33 +479,33 @@ set (DXC_GS_OPTS "${DXC_COMMON_OPTS}" "-E" "GSMain" "-T gs_6_0")
 set (DXC_RT_OPTS "${DXC_COMMON_OPTS}" "-D" "RT_SHADER" "-T" "lib_6_3" "-fspv-target-env=vulkan1.1spirv1.4" "-fspv-extension=SPV_KHR_ray_tracing" "-fspv-extension=SPV_EXT_descriptor_indexing")
 
 if (${WIN32})
-    set (DXC "${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/x64/dxc.exe")
+    set (DXC "${ROBOTRON_LIB_DIR}/rt64/src/contrib/dxc/bin/x64/dxc.exe")
     add_compile_definitions(NOMINMAX)
 elseif (ANDROID)
     # dxc runs on the build machine, so it is chosen by host, not by target.
-    set (DXC "LD_LIBRARY_PATH=${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/dxc/lib/x64" "${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/x64/dxc-linux")
+    set (DXC "LD_LIBRARY_PATH=${ROBOTRON_LIB_DIR}/rt64/src/contrib/dxc/lib/x64" "${ROBOTRON_LIB_DIR}/rt64/src/contrib/dxc/bin/x64/dxc-linux")
 else()
     if (APPLE)
         # Apple's binary is universal, so it'll work on both x86_64 and arm64
-        set (DXC "DYLD_LIBRARY_PATH=${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/dxc/lib/arm64" "${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/arm64/dxc-macos")
+        set (DXC "DYLD_LIBRARY_PATH=${ROBOTRON_LIB_DIR}/rt64/src/contrib/dxc/lib/arm64" "${ROBOTRON_LIB_DIR}/rt64/src/contrib/dxc/bin/arm64/dxc-macos")
         if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
-            set(SPIRVCROSS "DYLD_LIBRARY_PATH=${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/spirv-cross/lib/x64" "${PROJECT_SOURCE_DIR}/lib/rt64//src/contrib/spirv-cross/bin/x64/spirv-cross")
+            set(SPIRVCROSS "DYLD_LIBRARY_PATH=${ROBOTRON_LIB_DIR}/rt64/src/contrib/spirv-cross/lib/x64" "${ROBOTRON_LIB_DIR}/rt64/src/contrib/spirv-cross/bin/x64/spirv-cross")
         else()
-            set(SPIRVCROSS "DYLD_LIBRARY_PATH=${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/spirv-cross/lib/arm64" "${PROJECT_SOURCE_DIR}/lib/rt64//src/contrib/spirv-cross/bin/x64/spirv-cross")
+            set(SPIRVCROSS "DYLD_LIBRARY_PATH=${ROBOTRON_LIB_DIR}/rt64/src/contrib/spirv-cross/lib/arm64" "${ROBOTRON_LIB_DIR}/rt64/src/contrib/spirv-cross/bin/x64/spirv-cross")
         endif()
     else()
         if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
-            set (DXC "LD_LIBRARY_PATH=${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/dxc/lib/x64" "${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/x64/dxc-linux")
+            set (DXC "LD_LIBRARY_PATH=${ROBOTRON_LIB_DIR}/rt64/src/contrib/dxc/lib/x64" "${ROBOTRON_LIB_DIR}/rt64/src/contrib/dxc/bin/x64/dxc-linux")
         else()
-            set (DXC "LD_LIBRARY_PATH=${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/dxc/lib/arm64" "${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/arm64/dxc-linux")
+            set (DXC "LD_LIBRARY_PATH=${ROBOTRON_LIB_DIR}/rt64/src/contrib/dxc/lib/arm64" "${ROBOTRON_LIB_DIR}/rt64/src/contrib/dxc/bin/arm64/dxc-linux")
         endif()
     endif()
 endif()
 
-set(RECOMP_FRONTEND_N64MODERNRUNTIME_PATH ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime)
-set(RECOMP_FRONTEND_RT64_PATH ${CMAKE_SOURCE_DIR}/lib/rt64)
+set(RECOMP_FRONTEND_N64MODERNRUNTIME_PATH ${ROBOTRON_LIB_DIR}/N64ModernRuntime)
+set(RECOMP_FRONTEND_RT64_PATH ${ROBOTRON_LIB_DIR}/rt64)
 
-add_subdirectory(${CMAKE_SOURCE_DIR}/lib/RecompFrontend)
+add_subdirectory(${ROBOTRON_LIB_DIR}/RecompFrontend)
 
 target_link_libraries(Robotron64Recompiled PRIVATE
     PatchesLib

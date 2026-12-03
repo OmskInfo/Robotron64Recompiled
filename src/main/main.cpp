@@ -64,6 +64,15 @@
 
 #include "../../lib/rt64/src/contrib/stb/stb_image.h"
 
+#ifdef __APPLE__
+#include <atomic>
+#include <csignal>
+#include <cstdlib>
+#include <cstring>
+#include <execinfo.h>
+#include <unistd.h>
+#endif
+
 const std::string version_string = ROBOTRON64_VERSION;
 
 template<typename... Ts>
@@ -81,6 +90,15 @@ ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5_RUMBLE, "1");
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+
+#ifdef __APPLE__
+    // SDL's HIDAPI controller drivers read raw USB reports into a buffer sized from the device's
+    // declared maximum report size. Generic USB controllers can send larger reports, and macOS then
+    // writes past that buffer: seen in the Tetrisphere macOS port (Intel, Big Sur) as random crashes
+    // at startup and quit. macOS's own controller support (IOKit / GameController) does not have the
+    // problem. Must precede SDL_Init. SDL_JOYSTICK_HIDAPI=1 in the environment still overrides it.
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
+#endif
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC) != 0) {
         exit_error("Failed to initialize SDL2: %s\n", SDL_GetError());
@@ -308,14 +326,87 @@ ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::
 #elif defined(__linux__) || defined(__ANDROID__)
     return ultramodern::renderer::WindowHandle{ window };
 #elif defined(__APPLE__)
+    // RT64's Metal backend takes the NSWindow plus the CAMetalLayer it renders into. The window is not
+    // high-DPI on purpose: RT64 builds plume with PLUME_APPLE_RETINA_ENABLED OFF, so it sizes the Metal
+    // drawable in points, and a high-DPI view shrank the fullscreen picture into a corner of a Retina
+    // display in the Tetrisphere and Beetle Adventure Racing macOS ports.
     SDL_MetalView view = SDL_Metal_CreateView(window);
+    if (view == nullptr) {
+        exit_error("SDL_Metal_CreateView failed: %s\n", SDL_GetError());
+    }
     return ultramodern::renderer::WindowHandle{ wmInfo.info.cocoa.window,  SDL_Metal_GetLayer(view) };
 #else
     static_assert(false && "Unimplemented");
 #endif
 }
 
+#ifdef __APPLE__
+// Fullscreen on macOS goes through SDL on the main thread instead of RT64's setFullScreen. RT64's macOS
+// path only calls -[NSWindow toggleFullScreen:] and never records the new state, so after the first
+// request its idea of the window no longer matches the window. In the Beetle Adventure Racing macOS
+// port, fullscreen worked on the very first launch and then came up distorted, with garbage in the side
+// margins. RecompFrontend's render context calls robotron_mac_request_fullscreen with the state it
+// wants (tools/macos/patches/RecompFrontend); update_gfx applies it here, skipping it when the window is
+// already in that state, so repeated or startup-time requests cannot flip it back.
+static std::atomic<int> mac_fullscreen_request{-1};
+
+void robotron_mac_request_fullscreen(bool fullscreen) {
+    mac_fullscreen_request.store(fullscreen ? 1 : 0);
+}
+
+static void mac_apply_fullscreen_request() {
+    const int want = mac_fullscreen_request.exchange(-1);
+    if (want < 0) {
+        return;
+    }
+    if (window == nullptr) {
+        mac_fullscreen_request.store(want); // The window does not exist yet; try again next frame.
+        return;
+    }
+    const Uint32 desktop = SDL_WINDOW_FULLSCREEN_DESKTOP;
+    const bool is_fullscreen = (SDL_GetWindowFlags(window) & desktop) == desktop;
+    if (is_fullscreen == (want == 1)) {
+        return;
+    }
+    if (SDL_SetWindowFullscreen(window, want == 1 ? desktop : 0) != 0) {
+        fprintf(stderr, "SDL_SetWindowFullscreen failed: %s\n", SDL_GetError());
+    }
+}
+
+// A fatal signal prints the faulting address and a backtrace to stderr, then the default action runs
+// (so macOS still writes its crash report). backtrace_symbols_fd prints symbol names; for file and line,
+//     atos -o build-macos/build/Robotron64Recompiled -l <load address> <address>
+// Only async-signal-tolerant calls are made in the handler.
+static void mac_crash_signal(int sig, siginfo_t* info, void*) {
+    char line[160];
+    int n = snprintf(line, sizeof(line), "\n*** Robotron64Recompiled crashed: signal %d (%s) at address %p ***\n",
+        sig, strsignal(sig), (info != nullptr) ? info->si_addr : nullptr);
+    if (n > 0) {
+        ssize_t ignored = write(STDERR_FILENO, line, size_t(n));
+        (void)ignored;
+    }
+    void* frames[64];
+    int count = backtrace(frames, 64);
+    backtrace_symbols_fd(frames, count, STDERR_FILENO);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void mac_install_crash_handler() {
+    struct sigaction action {};
+    action.sa_sigaction = mac_crash_signal;
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&action.sa_mask);
+    for (int sig : { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT }) {
+        sigaction(sig, &action, nullptr);
+    }
+}
+#endif
+
 void update_gfx(void*) {
+#ifdef __APPLE__
+    mac_apply_fullscreen_request();
+#endif
 #if defined(__ANDROID__)
     robotron64::touch::update();
     robotron64::files::update();
@@ -762,6 +853,9 @@ extern "C" int SDL_main(int argc, char** argv) {
 #else
 int main(int argc, char** argv) {
 #endif
+#ifdef __APPLE__
+    mac_install_crash_handler();
+#endif
     recomp::Version project_version{};
     if (!recomp::Version::from_string(version_string, project_version)) {
         ultramodern::error_handling::message_box(("Invalid version string: " + version_string).c_str());
@@ -945,5 +1039,14 @@ int main(int argc, char** argv) {
     timeEndPeriod(1);
 #endif
 
+#ifdef __APPLE__
+    // Skip static destructors on macOS. In the Beetle Adventure Racing macOS port, once RT64's shutdown
+    // crashes were fixed, exit() still crashed inside free() while destroying a file-scope struct of the
+    // runtime. Nothing is lost by skipping them: recomp::start has already joined the game, render, VI,
+    // RSP-task and saving threads, so saves are on disk, and settings are written when they change.
+    fflush(nullptr);
+    std::_Exit(EXIT_SUCCESS);
+#else
     return EXIT_SUCCESS;
+#endif
 }
