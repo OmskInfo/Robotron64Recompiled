@@ -106,6 +106,19 @@ ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
 
     fprintf(stdout, "SDL Video Driver: %s\n", SDL_GetCurrentVideoDriver());
 
+#ifdef __APPLE__
+    // List every pad SDL sees at startup. game_controller=0 means SDL has no button layout for it, and
+    // the GUID is what a layout in gamecontrollerdb.txt is matched on.
+    const int joystick_count = SDL_NumJoysticks();
+    fprintf(stderr, "SDL sees %d joystick%s\n", joystick_count, joystick_count == 1 ? "" : "s");
+    for (int i = 0; i < joystick_count; i++) {
+        char guid[33] = {};
+        SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(i), guid, sizeof(guid));
+        fprintf(stderr, "  #%d \"%s\" game_controller=%d guid=%s\n",
+            i, SDL_JoystickNameForIndex(i), (int)SDL_IsGameController(i), guid);
+    }
+#endif
+
     return {};
 }
 
@@ -921,6 +934,21 @@ int main(int argc, char** argv) {
         // It is not possible to initialize without an audio device.
         return EXIT_FAILURE;
     }
+
+#ifdef __APPLE__
+    // The full community controller database (SDL_GameControllerDB, pinned in
+    // tools/macos/gamecontrollerdb/provenance.json), copied beside the executable by the build.
+    // recompcontrollerdb.txt below is a trimmed list of N64 and GameCube adapters, so a generic USB pad
+    // was a joystick SDL had no button layout for, and recompinput, which reads game controllers only,
+    // ignored it: the same problem and fix as the Beetle Adventure Racing macOS port. Loaded first so
+    // recompcontrollerdb.txt still wins for any pad both files list.
+    {
+        std::u8string community_db_path = (recompui::file::get_program_path() / "gamecontrollerdb.txt").u8string();
+        if (SDL_GameControllerAddMappingsFromFile(reinterpret_cast<const char *>(community_db_path.c_str())) < 0) {
+            fprintf(stderr, "Failed to load gamecontrollerdb.txt (generic USB pads may not be recognised): %s\n", SDL_GetError());
+        }
+    }
+#endif
 
     std::u8string controller_db_path = (recompui::file::get_program_path() / "recompcontrollerdb.txt").u8string();
     if (SDL_GameControllerAddMappingsFromFile(reinterpret_cast<const char *>(controller_db_path.c_str())) < 0) {

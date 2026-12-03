@@ -38,6 +38,7 @@ All of these apply only to macOS; Windows, Linux and Android builds are unchange
 | 3D draws always blend through the shader's second output | same file (`rt64_raster_shader.cpp` copy) | Intel Mac drivers otherwise store no depth for RT64's 3D draws, so hidden surfaces show through | `RT64_NO_DUAL_SOURCE_WORKAROUND=1` |
 | RT64 "idle work" is off | `tools/macos/patches/RecompFrontend/0002` | the Intel driver crashed in that background dispatch | `ROBOTRON_RT64_IDLE_WORK=1` |
 | Fullscreen is switched through SDL on the main thread, not RT64's `setFullScreen` | same patch, `src/main/main.cpp` | RT64's macOS path only toggles and loses track of the window's state; later launches came up distorted | — |
+| The full community controller database (SDL_GameControllerDB) is loaded before `recompcontrollerdb.txt` | `tools/macos/gamecontrollerdb/`, `src/main/main.cpp`, `CMakeLists.txt` | `recompcontrollerdb.txt` only lists N64 and GameCube adapters, so a generic USB pad had no button layout and was ignored. Measured on the Mac 2026-12-03: the game ran, the USB pad did nothing. Same fix as Beetle | delete `gamecontrollerdb.txt` beside the executable |
 | SDL's HIDAPI controller drivers are off | `src/main/main.cpp` | with a generic USB pad, macOS wrote past an SDL buffer and crashed at random | `SDL_JOYSTICK_HIDAPI=1` |
 | The process ends with `_Exit` after the runtime has shut down | `src/main/main.cpp` | a static destructor crashed inside `free()` at exit in Beetle; all threads, saving included, are already joined | — |
 | A crash prints a backtrace | `src/main/main.cpp` | something to report without a debugger | — |
@@ -193,6 +194,10 @@ The launcher asks for your ROM the first time. Settings and saves go to
 `~/Library/Application Support/Robotron64Recompiled` (the folder RecompFrontend picks on macOS).
 `assets/`, `recompcontrollerdb.txt` and `lib/SDL2.framework` are copied next to the executable, so
 the build folder runs on its own.
+
+**Controllers.** At startup the log lists every pad SDL sees, for example
+`#0 "Generic USB Joystick" game_controller=1 guid=...`. `game_controller=0` means SDL has no button
+layout for that pad, and the game ignores it; report the GUID, which is what a layout is matched on.
 
 **Expected from Beetle, not yet seen here:** with MS Anti-Aliasing at 2x or 4x, changing the window
 size during a session (Window Mode, dragging the corner, the green fullscreen button) filled

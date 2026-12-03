@@ -412,6 +412,10 @@ if (APPLE)
                 "${CMAKE_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:Robotron64Recompiled>/assets"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_SOURCE_DIR}/recompcontrollerdb.txt" "$<TARGET_FILE_DIR:Robotron64Recompiled>"
+            # The full community controller database, so generic USB pads are game controllers
+            # (main.cpp). Pinned in tools/macos/gamecontrollerdb/provenance.json.
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_SOURCE_DIR}/tools/macos/gamecontrollerdb/gamecontrollerdb.txt" "$<TARGET_FILE_DIR:Robotron64Recompiled>"
             VERBATIM)
 
         # Copy SDL2.framework beside the executable (lib/) so the build folder runs on its own.
