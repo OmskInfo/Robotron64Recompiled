@@ -42,7 +42,7 @@ All of these apply only to macOS; Windows, Linux and Android builds are unchange
 | SDL's HIDAPI controller drivers are off | `src/main/main.cpp` | with a generic USB pad, macOS wrote past an SDL buffer and crashed at random | `SDL_JOYSTICK_HIDAPI=1` |
 | The process ends with `_Exit` after the runtime has shut down | `src/main/main.cpp` | a static destructor crashed inside `free()` at exit in Beetle; all threads, saving included, are already joined | — |
 | A crash prints a backtrace | `src/main/main.cpp` | something to report without a debugger | — |
-| A plain executable, not an `.app` | `CMakeLists.txt` (`ROBOTRON_MACOS_BUNDLE`, default `OFF`) | the template's bundle step (`.github/macos/`) has not been tried on Big Sur; the build folder runs as is | `-DROBOTRON_MACOS_BUNDLE=ON` |
+| The build makes a plain executable; `tools/macos/make_app.sh` wraps it into an `.app` | `CMakeLists.txt` (`ROBOTRON_MACOS_BUNDLE`, default `OFF`), `tools/macos/make_app.sh` | the template's CMake bundle step (`.github/macos/`, `fixup_bundle`) has not been tried on Big Sur; the plain executable ran on the Mac on 2026-12-03, and the script is the one the Beetle port uses | `-DROBOTRON_MACOS_BUNDLE=ON` for the template's bundle |
 
 Already true before this port, and kept: the window is not high-DPI (RT64 builds plume with
 `PLUME_APPLE_RETINA_ENABLED OFF`), and the controller database (`recompcontrollerdb.txt`) is loaded
@@ -203,6 +203,30 @@ layout for that pad, and the game ignores it; report the GUID, which is what a l
 size during a session (Window Mode, dragging the corner, the green fullscreen button) filled
 Beetle's picture with garbage until a restart. MSAA None resized cleanly. If Robotron shows the same,
 it is that issue.
+
+## 7. Make an app (optional)
+
+To start the game from Launchpad, the Dock or the Applications folder instead of Terminal:
+
+```bash
+tools/macos/make_app.sh --install
+```
+
+This creates `.local/Robotron 64 Recompiled.app` from `build-macos/build` and copies it to
+`/Applications`. Run it again after each rebuild. Without `--install` it only creates the app in
+`.local`. `--build DIR` and `--output DIR` choose other folders.
+
+* Settings and saves stay in `~/Library/Application Support/Robotron64Recompiled`, the same folder
+  the Terminal build uses, so replacing the app keeps them.
+* The game's output goes to `~/Library/Logs/Robotron64Recompiled/game.log` instead of a Terminal
+  window. That file is what to report if the app misbehaves.
+* Inside the app, `assets/` and both controller databases are in `Contents/Resources`, because
+  recompui and `main.cpp` look for them in the bundle's Resources folder when running from an app.
+* The app is signed ad hoc for this Mac only. The first time, macOS may refuse to open it; then
+  Control-click it in Applications, choose **Open**, and confirm.
+
+The app contains game code recompiled from your ROM. Keep it for yourself; do not share or publish
+it. `.gitignore` excludes `.local/`, where it is created.
 
 ## Reporting problems
 
