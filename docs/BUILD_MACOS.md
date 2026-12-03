@@ -105,7 +105,7 @@ If you built Beetle Adventure Racing on this Mac, you already have all of these 
 
    If macOS blocks it as from an "unidentified developer": `xattr -d com.apple.quarantine ~/bin/ninja`
 
-4. **macholib** for Xcode's Python. The game links through `.github/macos/ld64`, a Python wrapper
+4. **macholib** for Xcode's Python. The game links through `.github/macos/ld64` (put first in clang's search path as `ld` with `-B`, because Xcode 13's clang rejects a path in `-fuse-ld`), a Python wrapper
    around Apple's linker that keeps the code segment writable, which mods that patch functions need:
 
    ```bash

@@ -312,9 +312,13 @@ elseif (APPLE)
     # The wrapper is a Python script that needs the macholib module (docs/BUILD_MACOS.md).
     option(ROBOTRON_MACOS_LD64_WRAPPER "Link through .github/macos/ld64 (needed for mods that patch functions)" ON)
     if (ROBOTRON_MACOS_LD64_WRAPPER)
-        target_link_options(Robotron64Recompiled PRIVATE
-            "-fuse-ld=${CMAKE_SOURCE_DIR}/.github/macos/ld64"
-        )
+        # Xcode 13's clang rejects a path in -fuse-ld ("invalid linker name"), so the wrapper is put in
+        # a folder of its own under the name `ld` and that folder goes first in clang's program search
+        # path (-B). This works with newer clang too.
+        set(ROBOTRON_LD64_DIR "${CMAKE_BINARY_DIR}/ld64-wrapper")
+        file(MAKE_DIRECTORY "${ROBOTRON_LD64_DIR}")
+        file(CREATE_LINK "${CMAKE_SOURCE_DIR}/.github/macos/ld64" "${ROBOTRON_LD64_DIR}/ld" SYMBOLIC)
+        target_link_options(Robotron64Recompiled PRIVATE "-B${ROBOTRON_LD64_DIR}/")
     endif()
 endif()
 
